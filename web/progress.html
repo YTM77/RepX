@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<!-- progress.html: totals, average form, the exercise that needs work, and recent sets. -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>RepX - Progress</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js"></script>
+</head>
+<body>
+  <div class="top" id="top"></div>
+  <main>
+    <h1>Your progress</h1>
+    <div class="row">
+      <div class="card"><p class="muted">Workouts</p><div class="big" id="workouts">0</div></div>
+      <div class="card"><p class="muted">Reps</p><div class="big" id="reps">0</div></div>
+      <div class="card"><p class="muted">Average form</p><div class="big" id="form">-</div></div>
+    </div>
+    <div class="card"><h2>Coach's notes</h2><p id="notes" class="muted">No workouts yet.</p></div>
+    <div class="card">
+      <h2>Recent sets</h2>
+      <table><thead><tr><th>Day</th><th>Exercise</th><th>Reps</th><th>Half reps</th><th>Hold</th><th>Form</th></tr></thead>
+        <tbody id="sets"></tbody></table>
+    </div>
+  </main>
+  <script>
+    menu("progress.html");
+    const id = athleteId();
+
+    // Load progress
+    async function load() {
+      const data = await api("GET", "/api/athletes/" + id + "/progress");
+      if (data.summary) {
+        document.getElementById("workouts").textContent = data.summary.workouts;
+        document.getElementById("reps").textContent = data.summary.reps;
+        document.getElementById("form").textContent = data.summary.average_form ?? "-";
+        document.getElementById("notes").textContent = (data.summary.needs_work ?
+          "Needs work: " + data.summary.needs_work.replace("_", " ") + ". " : "") + data.insight;
+      }
+      document.getElementById("sets").innerHTML = data.recent_sets.reverse().map(s =>
+        "<tr><td>" + s.day + "</td><td>" + s.exercise.replace("_", " ") + "</td><td>" + s.reps + "</td><td>" +
+        s.half_reps + "</td><td>" + (s.hold_seconds ? s.hold_seconds + " s" : "-") + "</td><td>" +
+        (s.form_score ?? "-") + "</td></tr>").join("");
+    }
+    load();
+  </script>
+</body>
+</html>

@@ -26,6 +26,17 @@ def next_hold(seconds, hold_score):
     return seconds
 
 
+def next_target(exercise_set):
+    if exercise_set["hold_seconds"]:
+        seconds = round(exercise_set["hold_seconds"])
+        return "Next time: hold " + str(next_hold(seconds, exercise_set["form_score"] or 0)) + " s"
+    if exercise_set["form_score"] is not None and exercise_set["form_score"] < 70:
+        return "Next time: same reps, fix your form first (" + exercise_set["tip"] + ")"
+    if exercise_set["half_reps"] > 0:
+        return "Next time: same reps, but go deep on every rep"
+    return "Next time: " + str(exercise_set["reps"] + 2) + " reps"
+
+
 # Readiness
 def readiness(hrv_today, hrv_history, rhr_today, rhr_history, sleep_hours, sleep_goal=8):
     hrv_z = (hrv_today - statistics.mean(hrv_history)) / (statistics.stdev(hrv_history) or 1)

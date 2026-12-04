@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<!-- home.html: today's screen. Readiness from the watch, today's session, and the button that
+     opens the live camera coach. Finished sets appear here with the coach's next target. -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>RepX - Today</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js"></script>
+</head>
+<body>
+  <div class="top" id="top"></div>
+  <main>
+    <h1 id="hello">Today</h1>
+    <div class="row">
+      <div class="card">
+        <h2>Readiness</h2>
+        <div class="big" id="score">-</div>
+        <p class="muted" id="advice"></p>
+        <button class="grey" onclick="syncWatch()">Sync smartwatch</button>
+      </div>
+      <div class="card">
+        <h2 id="day">Today's session</h2>
+        <table><thead><tr><th>Exercise</th><th>Sets x reps</th><th></th></tr></thead><tbody id="session"></tbody></table>
+        <br><button onclick="startWorkout()">Start workout with camera</button>
+        <p class="ok" id="status"></p>
+      </div>
+    </div>
+    <div class="card">
+      <h2>This workout</h2>
+      <table><thead><tr><th>Exercise</th><th>Reps</th><th>Half reps</th><th>Hold</th><th>Form</th><th>Coach says</th></tr></thead>
+        <tbody id="sets"><tr><td colspan="6" class="muted">Start a workout to see your sets here.</td></tr></tbody></table>
+    </div>
+  </main>
+  <script>
+    menu("home.html");
+    const id = athleteId();
+    let workoutId = null;
+
+    // Load today
+    async function load() {
+      const athlete = await api("GET", "/api/athletes/" + id);
+      document.getElementById("hello").textContent = "Hi " + athlete.name + ", here's today";
+      const today = await api("GET", "/api/athletes/" + id + "/today");
+      document.getElementById("score").textContent = today.readiness === null ? "-" : today.readiness;
+      document.getElementById("advice").textContent = today.advice;
+      document.getElementById("day").textContent = "Today's session: " + today.day;
+      document.getElementById("session").innerHTML = today.exercises.map(e =>
+        "<tr><td>" + e.name + "</td><td>" + e.dose + "</td><td>" +
+        (e.camera ? '<span class="tag">camera</span>' : "") + "</td></tr>").join("");
+    }
+
+    // Smartwatch
+    async function syncWatch() {
+      const answer = await api("POST", "/api/athletes/" + id + "/watch/sync");
+      document.getElementById("status").textContent = "Synced " + answer.days_synced + " days from your watch";
+      load();
+    }
+
+    // Workout with the camera
+    async function startWorkout() {
+      const workout = await api("POST", "/api/athletes/" + id + "/workouts");
+      workoutId = workout.workout_id;
+      await api("POST", "/api/workouts/" + workoutId + "/camera");
+      document.getElementById("status").textContent =
+        "The camera window is opening. Train, then press q in that window to finish.";
+      setInterval(showSets, 2000);
+    }
+
+    async function showSets() {
+      const sets = await api("GET", "/api/workouts/" + workoutId);
+      if (sets.length === 0) return;
+      document.getElementById("sets").innerHTML = sets.map(s =>
+        "<tr><td>" + s.exercise.replace("_", " ") + "</td><td>" + s.reps + "</td><td>" + s.half_reps + "</td><td>" +
+        (s.hold_seconds ? s.hold_seconds + " s" : "-") + "</td><td>" + (s.form_score ?? "-") + "</td><td>" +
+        s.next_target + "</td></tr>").join("");
+      document.getElementById("status").textContent = "Workout saved!";
+    }
+
+    load();
+  </script>
+</body>
+</html>

@@ -189,3 +189,50 @@ def test_standing_push_up_not_counted():
         coach.update(points)
     assert coach.counter.reps == 0
     assert coach.message == "Get down into position"
+
+
+def test_account_and_plan_saved():
+    from database import create_account, get_plan, login, save_plan
+    from onboarding import EXAMPLE_ATHLETE
+    db = connect(":memory:")
+    athlete_id = create_account(db, EXAMPLE_ATHLETE, "omar@test.com", "secret123")
+    assert login(db, "omar@test.com", "secret123") == athlete_id
+    assert login(db, "omar@test.com", "wrong") is None
+    assert create_account(db, EXAMPLE_ATHLETE, "omar@test.com", "x") is None
+    plan = make_plan("soccer", 3, ["dumbbells"], ["back"], ["power"], "pre-season")
+    save_plan(db, athlete_id, plan)
+    assert get_plan(db, athlete_id) == plan
+
+
+def test_next_target():
+    from coach import next_target
+    good = {"exercise": "squat", "reps": 10, "half_reps": 0, "hold_seconds": 0, "form_score": 95, "tip": ""}
+    assert next_target(good) == "Next time: 12 reps"
+    shallow = dict(good, half_reps=2)
+    assert "go deep" in next_target(shallow)
+    hold = {"exercise": "plank", "reps": 0, "half_reps": 0, "hold_seconds": 30, "form_score": 85, "tip": ""}
+    assert next_target(hold) == "Next time: hold 35 s"
+
+
+def test_server_full_flow():
+    import database
+    import server
+    from fastapi.testclient import TestClient
+    server.db = database.connect(":memory:")
+    client = TestClient(server.app)
+    form = {"name": "Omar", "email": "o@test.com", "password": "secret123", "age": 20, "sport": "soccer",
+            "season": "pre-season", "days_per_week": 3, "equipment": ["dumbbells"], "injuries": ["back"],
+            "weak_points": ["power"], "safety_answers": [False, False, False]}
+    athlete_id = client.post("/api/signup", json=form).json()["athlete_id"]
+    assert client.post("/api/login", json={"email": "o@test.com", "password": "secret123"}).status_code == 200
+    assert client.post("/api/login", json={"email": "o@test.com", "password": "nope"}).status_code == 401
+    assert len(client.get("/api/athletes/" + str(athlete_id) + "/plan").json()) == 3
+    assert client.post("/api/athletes/" + str(athlete_id) + "/watch/sync").json()["days_synced"] == 30
+    assert client.get("/api/athletes/" + str(athlete_id) + "/today").json()["readiness"] is not None
+    workout_id = client.post("/api/athletes/" + str(athlete_id) + "/workouts").json()["workout_id"]
+    answer = client.post("/api/workouts/" + str(workout_id) + "/sets",
+                         json={"exercise": "squat", "reps": 8, "half_reps": 0, "form_score": 90, "tip": ""}).json()
+    assert answer["next_target"] == "Next time: 10 reps"
+    assert client.get("/api/athletes/" + str(athlete_id) + "/progress").json()["summary"]["reps"] == 8
+    chat = client.post("/api/athletes/" + str(athlete_id) + "/chat", json={"text": "I only have 20 minutes"}).json()
+    assert "20 minutes" in chat["answer"]

@@ -1,10 +1,13 @@
 # main.py
-# RepX live demo: webcam or video -> MediaPipe body points -> joint angles -> the classifier
-# names the exercise -> reps, holds and form tips on screen.
-# Run make_dataset.py and train_model.py once first. Use --demo for a fake athlete, no camera.
+# RepX live camera coach: webcam or video -> MediaPipe body points -> joint angles -> the
+# classifier names the exercise -> reps, holds and form tips on screen.
+# Started from the web app with --workout, it sends every finished set to the server.
+# Use --demo for a fake athlete, no camera.
 
 import argparse
+import json
 import time
+import urllib.request
 
 import cv2
 import numpy as np
@@ -50,8 +53,32 @@ class Coach:
         self.counter = None
         self.timer = None
         self.checker = None
+        self.sets = []
+
+    def current_set(self):
+        if self.counter and (self.counter.reps or self.counter.half_reps):
+            score = round(sum(self.scores) / len(self.scores)) if self.scores else None
+            tips = [t for t in self.tips if t != "Good rep!"]
+            return {"exercise": self.exercise, "reps": self.counter.reps, "half_reps": self.counter.half_reps,
+                    "hold_seconds": 0, "form_score": score, "tip": tips[0] if tips else "Good reps!"}
+        if self.timer and self.timer.seconds >= 1:
+            return {"exercise": self.exercise, "reps": 0, "half_reps": 0,
+                    "hold_seconds": round(self.timer.seconds, 1), "form_score": self.timer.score(),
+                    "tip": "Hold score " + str(self.timer.score())}
+        return None
+
+    def finish(self):
+        last = self.current_set()
+        if last:
+            self.sets.append(last)
+        return self.sets
 
     def start(self, exercise):
+        last = self.current_set()
+        if last:
+            self.sets.append(last)
+        self.scores = []
+        self.tips = []
         self.exercise = exercise
         self.counter = None
         self.timer = None
@@ -82,6 +109,8 @@ class Coach:
             result = self.counter.update(angles[REP_SETTINGS[self.exercise]["angle"]])
             if result:
                 score, tip, problems = self.checker.finish_rep()
+                self.scores.append(score)
+                self.tips.append(tip)
                 self.bad_rep = len(problems) > 0
                 if result == "half":
                     tip = "Half rep - " + tip
@@ -145,6 +174,16 @@ def run_camera(source, coach):
     cv2.destroyAllWindows()
 
 
+# Sending sets to the server
+def send_sets(server, workout_id, sets):
+    for exercise_set in sets:
+        request = urllib.request.Request(server + "/api/workouts/" + str(workout_id) + "/sets",
+                                         data=json.dumps(exercise_set).encode(),
+                                         headers={"Content-Type": "application/json"})
+        answer = json.loads(urllib.request.urlopen(request).read())
+        print("Saved", exercise_set["exercise"], "->", answer["next_target"])
+
+
 # Demo mode
 def run_demo(exercise, coach, seconds=30):
     athlete = FakeAthlete(exercise, seed=7, half_rep_chance=0.3, lean_chance=0.3, drift=1.5)
@@ -165,6 +204,8 @@ if __name__ == "__main__":
     parser.add_argument("--video", default=0, help="video file (default: webcam)")
     parser.add_argument("--exercise", default=None, help="skip the classifier, e.g. --exercise squat")
     parser.add_argument("--demo", default=None, help="run with a fake athlete, e.g. --demo squat")
+    parser.add_argument("--workout", default=None, help="workout id from the web app")
+    parser.add_argument("--server", default="http://localhost:8000", help="RepX server address")
     args = parser.parse_args()
 
     if args.demo:
@@ -180,3 +221,5 @@ if __name__ == "__main__":
         run_demo(args.demo, coach)
     else:
         run_camera(args.video, coach)
+    if args.workout:
+        send_sets(args.server, args.workout, coach.finish())

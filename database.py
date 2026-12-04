@@ -1,23 +1,44 @@
 # database.py
-# Saves everything in one small SQLite file (repx.db): athletes, workouts, sets,
-# smartwatch days and chat messages. This is the app's memory.
+# Saves everything in one small SQLite file (repx_app.db). The tables follow our ER diagram:
+# athletes, exercises, plans, plan_items, workouts, sets, wearable_days and chat_messages.
+# Passwords are never saved, only a salted hash. The same tables can move to Supabase later.
 
+import hashlib
 import json
+import os
 import sqlite3
 from datetime import date
 
-DB_FILE = "repx.db"
+from planner import EXERCISES
+
+DB_FILE = "repx_app.db"
 
 
 # Connect and create tables
 def connect(file=DB_FILE):
-    db = sqlite3.connect(file)
+    db = sqlite3.connect(file, check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.executescript("""
         CREATE TABLE IF NOT EXISTS athletes (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             name TEXT, age INTEGER, sport TEXT, position TEXT, season TEXT,
-            days_per_week INTEGER, equipment TEXT, injuries TEXT, weak_points TEXT
+            days_per_week INTEGER, equipment TEXT, injuries TEXT, weak_points TEXT,
+            email TEXT UNIQUE, password_hash TEXT
+        );
+        CREATE TABLE IF NOT EXISTS exercises (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE, kind TEXT, group_name TEXT, equipment TEXT, avoid_injury TEXT
+        );
+        CREATE TABLE IF NOT EXISTS plans (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            athlete_id INTEGER, created TEXT,
+            FOREIGN KEY (athlete_id) REFERENCES athletes(id)
+        );
+        CREATE TABLE IF NOT EXISTS plan_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            plan_id INTEGER, day_number INTEGER, day_name TEXT, exercise_id INTEGER, dose TEXT,
+            FOREIGN KEY (plan_id) REFERENCES plans(id),
+            FOREIGN KEY (exercise_id) REFERENCES exercises(id)
         );
         CREATE TABLE IF NOT EXISTS workouts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -41,7 +62,44 @@ def connect(file=DB_FILE):
             FOREIGN KEY (athlete_id) REFERENCES athletes(id)
         );
     """)
+    for e in EXERCISES:
+        db.execute("INSERT OR IGNORE INTO exercises (name, kind, group_name, equipment, avoid_injury) "
+                   "VALUES (?, ?, ?, ?, ?)", (e[0], e[1], e[3], e[4], e[5]))
+    db.commit()
     return db
+
+
+def start_fresh(file):
+    if os.path.exists(file):
+        os.remove(file)
+    return connect(file)
+
+
+# Accounts
+def hash_password(password, salt=None):
+    salt = salt or os.urandom(16).hex()
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode(), salt.encode(), 100000).hex()
+    return salt + "$" + digest
+
+
+def create_account(db, athlete, email, password):
+    if db.execute("SELECT id FROM athletes WHERE email = ?", (email.lower(),)).fetchone():
+        return None
+    athlete_id = add_athlete(db, athlete)
+    db.execute("UPDATE athletes SET email = ?, password_hash = ? WHERE id = ?",
+               (email.lower(), hash_password(password), athlete_id))
+    db.commit()
+    return athlete_id
+
+
+def login(db, email, password):
+    row = db.execute("SELECT id, password_hash FROM athletes WHERE email = ?", (email.lower(),)).fetchone()
+    if row is None:
+        return None
+    salt = row["password_hash"].split("$")[0]
+    if hash_password(password, salt) == row["password_hash"]:
+        return row["id"]
+    return None
 
 
 # Athletes
@@ -61,9 +119,39 @@ def get_athlete(db, athlete_id):
     if row is None:
         return None
     athlete = dict(row)
+    athlete.pop("password_hash")
     for key in ["equipment", "injuries", "weak_points"]:
         athlete[key] = json.loads(athlete[key])
     return athlete
+
+
+# Plans
+def save_plan(db, athlete_id, plan):
+    cursor = db.execute("INSERT INTO plans (athlete_id, created) VALUES (?, ?)", (athlete_id, str(date.today())))
+    plan_id = cursor.lastrowid
+    for day_number, (day_name, exercises) in enumerate(plan):
+        for name, dose in exercises:
+            exercise_id = db.execute("SELECT id FROM exercises WHERE name = ?", (name,)).fetchone()["id"]
+            db.execute("INSERT INTO plan_items (plan_id, day_number, day_name, exercise_id, dose) "
+                       "VALUES (?, ?, ?, ?, ?)", (plan_id, day_number, day_name, exercise_id, dose))
+    db.commit()
+    return plan_id
+
+
+def get_plan(db, athlete_id):
+    plan_row = db.execute("SELECT id FROM plans WHERE athlete_id = ? ORDER BY id DESC LIMIT 1",
+                          (athlete_id,)).fetchone()
+    if plan_row is None:
+        return []
+    rows = db.execute("SELECT plan_items.day_number, plan_items.day_name, exercises.name, plan_items.dose "
+                      "FROM plan_items JOIN exercises ON plan_items.exercise_id = exercises.id "
+                      "WHERE plan_items.plan_id = ? ORDER BY plan_items.id", (plan_row["id"],)).fetchall()
+    plan = []
+    for row in rows:
+        if not plan or plan[-1][0] != row["day_name"]:
+            plan.append((row["day_name"], []))
+        plan[-1][1].append((row["name"], row["dose"]))
+    return plan
 
 
 # Workouts and sets
@@ -80,6 +168,15 @@ def save_set(db, workout_id, exercise, reps=0, half_reps=0, hold_seconds=0, form
                "VALUES (?, ?, ?, ?, ?, ?, ?)",
                (workout_id, exercise, reps, half_reps, hold_seconds, form_score, tip))
     db.commit()
+
+
+def count_workouts(db, athlete_id):
+    return db.execute("SELECT COUNT(*) FROM workouts WHERE athlete_id = ?", (athlete_id,)).fetchone()[0]
+
+
+def get_workout_sets(db, workout_id):
+    rows = db.execute("SELECT * FROM sets WHERE workout_id = ? ORDER BY id", (workout_id,)).fetchall()
+    return [dict(row) for row in rows]
 
 
 def get_sets(db, athlete_id):

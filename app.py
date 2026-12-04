@@ -6,7 +6,7 @@
 import sys
 
 from chatbot import reply
-from database import add_athlete, connect, get_athlete, save_message
+from database import add_athlete, connect, get_athlete, save_message, start_fresh
 from exercise_detector import train_fake_model
 from onboarding import EXAMPLE_ATHLETE, check_profile, run_onboarding
 from planner import make_plan, print_plan
@@ -33,7 +33,7 @@ def session_names(session):
 
 # Automatic demo
 def auto_demo(db_file="repx_demo.db"):
-    db = connect(db_file)
+    db = start_fresh(db_file)
     line("1) Profile")
     print("Problems found:", check_profile(EXAMPLE_ATHLETE) or "none")
     athlete_id = add_athlete(db, EXAMPLE_ATHLETE)

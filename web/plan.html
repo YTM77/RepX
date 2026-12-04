@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<!-- plan.html: the weekly plan the program builder made for the athlete's sport. -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>RepX - Weekly plan</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js"></script>
+</head>
+<body>
+  <div class="top" id="top"></div>
+  <main>
+    <h1>Your weekly plan</h1>
+    <div class="row" id="days"></div>
+  </main>
+  <script>
+    menu("plan.html");
+    const id = athleteId();
+
+    // Load the plan
+    async function load() {
+      const plan = await api("GET", "/api/athletes/" + id + "/plan");
+      document.getElementById("days").innerHTML = plan.map((day, i) =>
+        '<div class="card"><h2>Day ' + (i + 1) + ": " + day.day + "</h2><table>" +
+        day.exercises.map(e => "<tr><td>" + e.name + "</td><td>" + e.dose + "</td></tr>").join("") +
+        "</table></div>").join("");
+    }
+    load();
+  </script>
+</body>
+</html>

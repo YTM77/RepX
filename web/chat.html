@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<!-- chat.html: talk to the coach. It can show today's plan, swap exercises safely,
+     shorten the session, and sends pain to a doctor. -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>RepX - Coach chat</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js"></script>
+</head>
+<body>
+  <div class="top" id="top"></div>
+  <main>
+    <h1>Coach chat</h1>
+    <div class="card">
+      <div class="chat" id="messages"></div>
+      <div class="row" style="gap:10px">
+        <input id="text" placeholder="I only have 20 minutes today" style="flex:1;margin:0">
+        <button onclick="send()">Send</button>
+      </div>
+    </div>
+  </main>
+  <script>
+    menu("chat.html");
+    const id = athleteId();
+
+    // Messages
+    function show(messages) {
+      const box = document.getElementById("messages");
+      box.innerHTML = messages.map(m => '<div class="bubble ' + m.sender + '">' + m.text + "</div>").join("");
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function load() {
+      show(await api("GET", "/api/athletes/" + id + "/chat"));
+    }
+
+    async function send() {
+      const text = document.getElementById("text").value;
+      if (!text.trim()) return;
+      document.getElementById("text").value = "";
+      await api("POST", "/api/athletes/" + id + "/chat", { text: text });
+      load();
+    }
+
+    document.getElementById("text").addEventListener("keydown", e => { if (e.key === "Enter") send(); });
+    load();
+  </script>
+</body>
+</html>

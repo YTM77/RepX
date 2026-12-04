@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<!-- index.html: the first screen. Log in, or sign up and answer the profile and safety questions. -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>RepX</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js"></script>
+</head>
+<body>
+  <div class="top"><div class="logo">Rep<span>X</span></div><span class="muted">Your AI strength coach</span></div>
+  <main class="row">
+
+    <div class="card">
+      <h2>Log in</h2>
+      <label>Email</label><input id="login_email">
+      <label>Password</label><input id="login_password" type="password">
+      <button onclick="logIn()">Log in</button>
+      <p class="error" id="login_error"></p>
+    </div>
+
+    <div class="card">
+      <h2>New here? Sign up</h2>
+      <label>Name</label><input id="name">
+      <label>Email</label><input id="email">
+      <label>Password (6+ characters)</label><input id="password" type="password">
+      <label>Age</label><input id="age" type="number" value="20">
+      <label>Sport</label>
+      <select id="sport"><option>soccer</option><option>basketball</option><option>tennis</option>
+        <option>boxing</option><option>swimming</option><option>general</option></select>
+      <label>Position (optional)</label><input id="position">
+      <label>Season</label>
+      <select id="season"><option>off-season</option><option>pre-season</option><option>in-season</option></select>
+      <label>Training days per week</label>
+      <select id="days"><option>2</option><option selected>3</option><option>4</option></select>
+      <label>Equipment you have</label><div class="checks" id="equipment"></div>
+      <label>Injuries</label><div class="checks" id="injuries"></div>
+      <label>What do you want to improve?</label><div class="checks" id="weak_points"></div>
+      <label>Safety questions (tick if yes)</label><div class="checks" id="safety"></div>
+      <button onclick="signUp()">Create my plan</button>
+      <p class="error" id="signup_error"></p>
+    </div>
+
+  </main>
+  <script>
+    // Tick boxes
+    function boxes(id, options) {
+      document.getElementById(id).innerHTML = options.map(o =>
+        '<label><input type="checkbox" value="' + o + '">' + o.replace("_", " ") + "</label>").join("");
+    }
+    function ticked(id) {
+      return [...document.querySelectorAll("#" + id + " input:checked")].map(box => box.value);
+    }
+    boxes("equipment", ["dumbbells", "barbell", "bands", "pullup_bar", "medball"]);
+    boxes("injuries", ["knee", "back", "shoulder"]);
+    boxes("weak_points", ["strength", "power", "speed", "endurance", "core", "tendon", "mobility"]);
+    document.getElementById("safety").innerHTML =
+      ["Has a doctor ever told you not to exercise?", "Do you feel chest pain when you exercise?",
+       "Do you lose balance or feel dizzy when training?"]
+      .map(q => '<label><input type="checkbox">' + q + "</label>").join("");
+
+    // Log in
+    async function logIn() {
+      try {
+        const answer = await api("POST", "/api/login", {
+          email: document.getElementById("login_email").value,
+          password: document.getElementById("login_password").value });
+        localStorage.setItem("athlete_id", answer.athlete_id);
+        window.location = "home.html";
+      } catch (error) { document.getElementById("login_error").textContent = error.message; }
+    }
+
+    // Sign up
+    async function signUp() {
+      const safety = [...document.querySelectorAll("#safety input")].map(box => box.checked);
+      try {
+        const answer = await api("POST", "/api/signup", {
+          name: document.getElementById("name").value, email: document.getElementById("email").value,
+          password: document.getElementById("password").value, age: Number(document.getElementById("age").value),
+          sport: document.getElementById("sport").value, position: document.getElementById("position").value,
+          season: document.getElementById("season").value, days_per_week: Number(document.getElementById("days").value),
+          equipment: ticked("equipment"), injuries: ticked("injuries"), weak_points: ticked("weak_points"),
+          safety_answers: safety });
+        localStorage.setItem("athlete_id", answer.athlete_id);
+        alert(answer.safety_message);
+        window.location = "home.html";
+      } catch (error) { document.getElementById("signup_error").textContent = error.message; }
+    }
+  </script>
+</body>
+</html>
