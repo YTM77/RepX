@@ -1,6 +1,8 @@
 # test_repx.py
 # Automatic tests for every part. Run with: pytest
 
+import os
+
 from angles import Smoother, calculate_angle, get_angles
 from coach import next_hold, next_weight, readiness, use_tool
 from fake_athlete import FakeAthlete
@@ -236,3 +238,50 @@ def test_server_full_flow():
     assert client.get("/api/athletes/" + str(athlete_id) + "/progress").json()["summary"]["reps"] == 8
     chat = client.post("/api/athletes/" + str(athlete_id) + "/chat", json={"text": "I only have 20 minutes"}).json()
     assert "20 minutes" in chat["answer"]
+    answer = client.post("/api/workouts/" + str(workout_id) + "/sets",
+                         json={"exercise": "squat", "reps": 12, "form_score": 90, "weight_kg": 20}).json()
+    assert answer["overload"] == "12 reps! Next set: add 5 kg (25 kg)"
+    client.post("/api/workouts/" + str(workout_id) + "/finish")
+    history = client.get("/api/athletes/" + str(athlete_id) + "/history").json()
+    assert history[0]["reps"] == 20 and history[0]["overloads"] == 1
+
+
+def test_overload_at_12_reps():
+    from coach import overload
+    assert overload("squat", 11, 90, 20) == ""
+    assert overload("squat", 12, 90, 20) == "12 reps! Next set: add 5 kg (25 kg)"
+    assert overload("squat", 12, 60, 20) == ""
+    assert "decline push-ups" in overload("push_up", 12, None)
+
+
+def test_workout_log_saved():
+    from database import get_history, update_log
+    from onboarding import EXAMPLE_ATHLETE
+    db = connect(":memory:")
+    athlete_id = add_athlete(db, EXAMPLE_ATHLETE)
+    workout_id = start_workout(db, athlete_id, "Lower body", 70)
+    save_set(db, workout_id, "squat", 12, 0, 0, 90, "", 20, "12 reps! Next set: add 5 kg (25 kg)")
+    save_set(db, workout_id, "plank", 0, 0, 30, 80, "")
+    update_log(db, workout_id, finished=True)
+    log = get_history(db, athlete_id)[0]
+    assert log["sets"] == 2 and log["reps"] == 12 and log["average_form"] == 85
+    assert log["overloads"] == 1 and log["finished"] is not None
+
+
+def test_ai_coach_uses_tools():
+    import chatbot
+    from onboarding import EXAMPLE_ATHLETE
+    answers = [{"candidates": [{"content": {"parts": [{"functionCall": {"name": "set_session_length",
+                                                                        "args": {"minutes": 20}}}]}}]},
+               {"candidates": [{"content": {"parts": [{"text": "Done, 20 minutes."}]}}]}]
+    old_call, chatbot.call_gemini = chatbot.call_gemini, lambda body: answers.pop(0)
+    os.environ["GEMINI_API_KEY"] = "test"
+    try:
+        answer, session = chatbot.reply("I only have 20 minutes", ["Goblet squat", "Nordic curl", "Plank"],
+                                        EXAMPLE_ATHLETE, {}, [])
+        pain, same = chatbot.reply("my knee hurts", ["Goblet squat"], EXAMPLE_ATHLETE, {}, [])
+    finally:
+        chatbot.call_gemini = old_call
+        del os.environ["GEMINI_API_KEY"]
+    assert answer == "Done, 20 minutes." and session == ["Goblet squat", "Nordic curl"]
+    assert "physio or doctor" in pain

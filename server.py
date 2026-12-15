@@ -3,6 +3,7 @@
 # this server, the server uses our coaching modules, and the modules use the database:
 # web pages -> API -> coaching modules -> database (a layered, client-server design).
 # Run "python server.py" and open http://localhost:8000 in the browser.
+# For the AI chat coach, set GEMINI_API_KEY first (see chatbot.py).
 
 import os
 import subprocess
@@ -14,9 +15,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from chatbot import reply
-from coach import next_target
-from database import (DB_FILE, connect, count_workouts, create_account, get_athlete, get_messages, get_plan,
-                      get_sets, get_workout_sets, login, save_message, save_plan, save_set, start_workout)
+from coach import next_target, overload
+from database import (DB_FILE, connect, count_workouts, create_account, get_athlete, get_history, get_log,
+                      get_messages, get_plan, get_sets, get_workout_sets, login, save_message, save_plan, save_set,
+                      start_workout, update_log)
 from onboarding import check_profile, safety_check
 from planner import make_plan
 from progress import summary
@@ -58,6 +60,8 @@ class SetResult(BaseModel):
     hold_seconds: float = 0
     form_score: int | None = None
     tip: str = ""
+    weight_kg: float = 0
+    overload: str = ""
 
 
 class Message(BaseModel):
@@ -148,16 +152,29 @@ def new_workout(athlete_id: int):
 
 
 @app.post("/api/workouts/{workout_id}/camera")
-def open_camera(workout_id: int):
-    subprocess.Popen([sys.executable, "main.py", "--workout", str(workout_id)], cwd=FOLDER)
+def open_camera(workout_id: int, weight: float = 0):
+    subprocess.Popen([sys.executable, "main.py", "--workout", str(workout_id), "--weight", str(weight)], cwd=FOLDER)
     return {"started": True}
 
 
 @app.post("/api/workouts/{workout_id}/sets")
 def add_set(workout_id: int, result: SetResult):
     exercise_set = result.model_dump()
+    if not exercise_set["overload"]:
+        exercise_set["overload"] = overload(result.exercise, result.reps, result.form_score, result.weight_kg)
     save_set(db, workout_id, **exercise_set)
-    return {"saved": True, "next_target": next_target(exercise_set)}
+    return {"saved": True, "next_target": next_target(exercise_set), "overload": exercise_set["overload"]}
+
+
+@app.get("/api/workouts/{workout_id}/log")
+def workout_log(workout_id: int):
+    return get_log(db, workout_id)
+
+
+@app.post("/api/workouts/{workout_id}/finish")
+def finish_workout(workout_id: int):
+    update_log(db, workout_id, finished=True)
+    return {"finished": True}
 
 
 @app.get("/api/workouts/{workout_id}")
@@ -173,7 +190,30 @@ def workout_sets(workout_id: int):
 def progress(athlete_id: int):
     find_athlete(athlete_id)
     return {"summary": summary(db, athlete_id), "insight": weekly_insight(db, athlete_id),
-            "recent_sets": get_sets(db, athlete_id)[-10:]}
+            "recent_sets": get_sets(db, athlete_id)[-10:], "bests": bests(athlete_id),
+            "form_by_workout": [{"day": log["day"], "form": log["average_form"]}
+                                for log in reversed(get_history(db, athlete_id)[:8])]}
+
+
+def bests(athlete_id):
+    best = {}
+    for s in get_sets(db, athlete_id):
+        b = best.setdefault(s["exercise"], {"exercise": s["exercise"], "reps": 0, "weight_kg": 0, "hold_seconds": 0})
+        b["reps"] = max(b["reps"], s["reps"])
+        b["weight_kg"] = max(b["weight_kg"], s["weight_kg"] or 0)
+        b["hold_seconds"] = max(b["hold_seconds"], s["hold_seconds"])
+    return list(best.values())
+
+
+# Workout history (logs)
+@app.get("/api/athletes/{athlete_id}/history")
+def history(athlete_id: int):
+    find_athlete(athlete_id)
+    logs = get_history(db, athlete_id)
+    for log in logs:
+        for s in log["exercises"]:
+            s["next_target"] = next_target(s)
+    return logs
 
 
 # Chat coach
@@ -182,10 +222,20 @@ def chat(athlete_id: int, message: Message):
     athlete = find_athlete(athlete_id)
     if athlete_id not in today_sessions:
         today(athlete_id)
-    answer, today_sessions[athlete_id] = reply(message.text, today_sessions[athlete_id], athlete)
+    day_name, session, score, advice = todays_day(athlete_id)
+    facts = {"today": day_name, "readiness": score, "advice": advice, "progress": summary(db, athlete_id),
+             "last_workouts": [{k: log[k] for k in ["day", "day_type", "sets", "reps", "average_form", "overloads"]}
+                               for log in get_history(db, athlete_id)[:3]]}
+    answer, today_sessions[athlete_id] = reply(message.text, today_sessions[athlete_id], athlete, facts,
+                                               get_messages(db, athlete_id))
     save_message(db, athlete_id, "athlete", message.text)
     save_message(db, athlete_id, "coach", answer)
     return {"answer": answer, "session": today_sessions[athlete_id]}
+
+
+@app.get("/api/status")
+def status():
+    return {"ai_coach": bool(os.environ.get("GEMINI_API_KEY"))}
 
 
 @app.get("/api/athletes/{athlete_id}/chat")
