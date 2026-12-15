@@ -3,27 +3,33 @@
 <html>
 <head>
   <meta charset="utf-8">
-  <title>RepX - Weekly plan</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RepX - Plan</title>
   <link rel="stylesheet" href="style.css">
   <script src="app.js"></script>
 </head>
 <body>
-  <div class="top" id="top"></div>
-  <main>
-    <h1>Your weekly plan</h1>
-    <div class="row" id="days"></div>
-  </main>
+  <div class="app">
+    <div class="eyebrow" id="sport">This week</div>
+    <div class="title">Plan</div>
+    <div id="days"></div>
+  </div>
   <script>
-    menu("plan.html");
+    tabs("plan.html");
     const id = athleteId();
 
     // Load the plan
     async function load() {
+      const athlete = await api("GET", "/api/athletes/" + id);
+      document.getElementById("sport").textContent = nice(athlete.sport) + " · " + athlete.season + " · " +
+                                                     athlete.days_per_week + " days a week";
       const plan = await api("GET", "/api/athletes/" + id + "/plan");
+      const today = await api("GET", "/api/athletes/" + id + "/today");
       document.getElementById("days").innerHTML = plan.map((day, i) =>
-        '<div class="card"><h2>Day ' + (i + 1) + ": " + day.day + "</h2><table>" +
-        day.exercises.map(e => "<tr><td>" + e.name + "</td><td>" + e.dose + "</td></tr>").join("") +
-        "</table></div>").join("");
+        '<div class="section" style="display: flex; justify-content: space-between">Day ' + (i + 1) + " · " + safe(day.day) +
+        (day.day === today.day ? '<span class="chip">Today</span>' : "") + '</div><div class="list">' +
+        day.exercises.map(e => '<div class="item"><span class="grow">' + safe(e.name) + '</span><span class="side">' +
+                               safe(e.dose) + "</span></div>").join("") + "</div>").join("");
     }
     load();
   </script>

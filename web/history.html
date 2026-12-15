@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<!-- history.html: the workout log. Every workout saved in the database with its time, sets,
+     reps, form and overload tips. Tap a workout to see its sets. -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RepX - History</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js"></script>
+</head>
+<body>
+  <div class="app">
+    <div class="eyebrow" id="count">Your workouts</div>
+    <div class="title">History</div>
+    <div id="logs"></div>
+  </div>
+  <script>
+    tabs("history.html");
+    const id = athleteId();
+
+    // Load the log
+    async function load() {
+      const logs = await api("GET", "/api/athletes/" + id + "/history");
+      document.getElementById("count").textContent = logs.length + (logs.length === 1 ? " workout" : " workouts") + " saved";
+      if (logs.length === 0) {
+        document.getElementById("logs").innerHTML = '<div class="card" style="text-align: center; padding: 30px">' +
+          '<div style="font-size: 19px; font-weight: 700">Start your first workout</div>' +
+          '<p class="muted">Every workout you finish is saved here.</p>' +
+          '<button class="button" onclick="window.location=\'home.html\'">Go to Today</button></div>';
+        return;
+      }
+      document.getElementById("logs").innerHTML = logs.map((log, i) =>
+        '<details class="card" style="padding: 0"' + (i === 0 ? " open" : "") + '><summary style="padding: 16px">' +
+        '<div style="display: flex; justify-content: space-between; align-items: center"><div><div class="small">' +
+        longDate(log.day).toUpperCase() + '</div><div style="font-size: 19px; font-weight: 700; margin-top: 2px">' +
+        safe(log.day_type) + "</div></div>" + (log.overloads ? '<span class="chip">' + log.overloads + " overload</span>" : "") +
+        '</div><div style="display: flex; gap: 18px; margin-top: 12px">' +
+        stat(log.minutes ? log.minutes + " min" : "-", "Time") + stat(log.sets, "Sets") + stat(log.reps, "Reps") +
+        stat(log.average_form ?? "-", "Form") + "</div></summary>" +
+        log.exercises.map(s => '<div class="item"><div class="grow">' + nice(s.exercise) +
+          (s.weight_kg ? " · " + s.weight_kg + " kg" : "") + '<div class="small">' + safe(s.next_target) + '</div></div><span class="side">' +
+          (s.hold_seconds ? s.hold_seconds + " s" : s.reps + " reps") + "</span></div>").join("") +
+        '<div style="height: 6px"></div></details>').join("");
+    }
+
+    function stat(value, label) {
+      return '<div><div style="font-size: 20px; font-weight: 700">' + value + '</div><div class="small">' + label + "</div></div>";
+    }
+    load();
+  </script>
+</body>
+</html>

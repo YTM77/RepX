@@ -1,80 +1,134 @@
 <!DOCTYPE html>
-<!-- home.html: today's screen. Readiness from the watch, today's session, and the button that
-     opens the live camera coach. Finished sets appear here with the coach's next target. -->
+<!-- home.html: the Today screen. Readiness from the watch, today's session, the weight you lift,
+     and the button that opens the live camera coach. Finished sets appear live with the coach's
+     next target, and a green banner when you hit 12 reps (progressive overload). -->
 <html>
 <head>
   <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>RepX - Today</title>
   <link rel="stylesheet" href="style.css">
   <script src="app.js"></script>
 </head>
 <body>
-  <div class="top" id="top"></div>
-  <main>
-    <h1 id="hello">Today</h1>
-    <div class="row">
-      <div class="card">
-        <h2>Readiness</h2>
-        <div class="big" id="score">-</div>
-        <p class="muted" id="advice"></p>
-        <button class="grey" onclick="syncWatch()">Sync smartwatch</button>
-      </div>
-      <div class="card">
-        <h2 id="day">Today's session</h2>
-        <table><thead><tr><th>Exercise</th><th>Sets x reps</th><th></th></tr></thead><tbody id="session"></tbody></table>
-        <br><button onclick="startWorkout()">Start workout with camera</button>
-        <p class="ok" id="status"></p>
+  <div class="app">
+    <div class="eyebrow" id="date"></div>
+    <div class="title"><span>Today</span><div class="avatar" id="avatar" onclick="logOut()" title="Log out"></div></div>
+
+    <div class="card" style="display: flex; gap: 16px; align-items: center">
+      <div id="ring"></div>
+      <div class="grow">
+        <div class="small">READINESS</div>
+        <div style="font-size: 19px; font-weight: 700; margin: 2px 0 4px" id="advice">Sync your watch</div>
+        <div class="small" id="watch">No watch data yet</div>
+        <button class="pill" style="margin-top: 10px" onclick="syncWatch()">Sync watch</button>
       </div>
     </div>
-    <div class="card">
-      <h2>This workout</h2>
-      <table><thead><tr><th>Exercise</th><th>Reps</th><th>Half reps</th><th>Hold</th><th>Form</th><th>Coach says</th></tr></thead>
-        <tbody id="sets"><tr><td colspan="6" class="muted">Start a workout to see your sets here.</td></tr></tbody></table>
+
+    <div class="section" id="day">Today's session</div>
+    <div class="list" id="session"></div>
+
+    <div class="list">
+      <div class="item">
+        <div class="dot" id="weight_icon"></div>
+        <div class="grow">Weight<div class="small">Squats and presses</div></div>
+        <div class="stepper"><button onclick="changeWeight(-2.5)">−</button><span id="weight">0 kg</span><button onclick="changeWeight(2.5)">+</button></div>
+      </div>
     </div>
-  </main>
+    <button class="button" id="start" onclick="startWorkout()">Start workout</button>
+
+    <div id="workout"></div>
+  </div>
+
   <script>
-    menu("home.html");
+    tabs("home.html");
     const id = athleteId();
-    let workoutId = null;
+    let workoutId = localStorage.getItem("workout_id");
+    let weight = Number(localStorage.getItem("weight") || 0);
+    let timer = null;
+    document.getElementById("weight_icon").innerHTML = icon("weight");
 
     // Load today
     async function load() {
+      document.getElementById("date").textContent = longDate();
       const athlete = await api("GET", "/api/athletes/" + id);
-      document.getElementById("hello").textContent = "Hi " + athlete.name + ", here's today";
+      document.getElementById("avatar").textContent = athlete.name.charAt(0).toUpperCase();
       const today = await api("GET", "/api/athletes/" + id + "/today");
-      document.getElementById("score").textContent = today.readiness === null ? "-" : today.readiness;
-      document.getElementById("advice").textContent = today.advice;
-      document.getElementById("day").textContent = "Today's session: " + today.day;
+      document.getElementById("ring").innerHTML = ring(today.readiness);
+      if (today.readiness !== null) {
+        document.getElementById("advice").textContent = today.advice;
+        document.getElementById("watch").textContent = "From your last night's sleep and heart data";
+      }
+      document.getElementById("day").textContent = "Today's session · " + today.day;
       document.getElementById("session").innerHTML = today.exercises.map(e =>
-        "<tr><td>" + e.name + "</td><td>" + e.dose + "</td><td>" +
-        (e.camera ? '<span class="tag">camera</span>' : "") + "</td></tr>").join("");
+        '<div class="item"><div class="dot">' + icon(e.camera ? "camera" : "plan") + '</div><div class="grow">' +
+        safe(e.name) + '<div class="small">' + safe(e.dose) + "</div></div>" +
+        (e.camera ? '<span class="chip">Camera</span>' : '<span class="chip grey">Log</span>') + "</div>").join("");
+      showWeight();
+      if (workoutId) watchWorkout();
     }
 
     // Smartwatch
     async function syncWatch() {
-      const answer = await api("POST", "/api/athletes/" + id + "/watch/sync");
-      document.getElementById("status").textContent = "Synced " + answer.days_synced + " days from your watch";
+      await api("POST", "/api/athletes/" + id + "/watch/sync");
       load();
+    }
+
+    // Weight
+    function changeWeight(step) {
+      weight = Math.max(0, weight + step);
+      localStorage.setItem("weight", weight);
+      showWeight();
+    }
+    function showWeight() {
+      document.getElementById("weight").textContent = weight ? weight + " kg" : "Body";
     }
 
     // Workout with the camera
     async function startWorkout() {
       const workout = await api("POST", "/api/athletes/" + id + "/workouts");
       workoutId = workout.workout_id;
-      await api("POST", "/api/workouts/" + workoutId + "/camera");
-      document.getElementById("status").textContent =
-        "The camera window is opening. Train, then press q in that window to finish.";
-      setInterval(showSets, 2000);
+      localStorage.setItem("workout_id", workoutId);
+      await api("POST", "/api/workouts/" + workoutId + "/camera?weight=" + weight);
+      watchWorkout();
+    }
+
+    function watchWorkout() {
+      document.getElementById("start").style.display = "none";
+      showSets();
+      clearInterval(timer);
+      timer = setInterval(showSets, 2000);
     }
 
     async function showSets() {
       const sets = await api("GET", "/api/workouts/" + workoutId);
-      if (sets.length === 0) return;
-      document.getElementById("sets").innerHTML = sets.map(s =>
-        "<tr><td>" + s.exercise.replace("_", " ") + "</td><td>" + s.reps + "</td><td>" + s.half_reps + "</td><td>" +
-        (s.hold_seconds ? s.hold_seconds + " s" : "-") + "</td><td>" + (s.form_score ?? "-") + "</td><td>" +
-        s.next_target + "</td></tr>").join("");
-      document.getElementById("status").textContent = "Workout saved!";
+      const log = await api("GET", "/api/workouts/" + workoutId + "/log");
+      const done = log && log.finished;
+      let html = '<div class="section">' + (done ? "Workout saved" : "This workout") + "</div>";
+      if (!done) {
+        html += '<div class="card"><div class="live">Live · camera on</div><div class="muted" style="margin-top: 6px">' +
+                "Train in front of the camera. Press q in the camera window when you finish.</div></div>";
+      } else {
+        html += '<div class="stats"><div class="stat"><div class="small">Time</div><div class="number">' + (log.minutes || 1) +
+                ' <small>min</small></div></div><div class="stat"><div class="small">Reps</div><div class="number">' +
+                log.reps + '</div></div></div>';
+      }
+      html += '<div class="list">' + sets.map(s =>
+        '<div class="item"><div class="grow"><b>' + nice(s.exercise) + "</b>" + (s.weight_kg ? " · " + s.weight_kg + " kg" : "") +
+        '<div class="small">' + (s.hold_seconds ? s.hold_seconds + " s hold" : s.reps + " reps · " + s.half_reps + " half") +
+        " · form " + (s.form_score ?? "-") + '</div><div class="small" style="color: var(--green-dark)">' + safe(s.next_target) +
+        "</div></div></div>" + (s.overload ? '<div class="overload">' + icon("up") + safe(s.overload) + "</div>" : "")).join("") +
+        (sets.length ? "" : '<div class="item muted">Your sets will appear here.</div>') + "</div>";
+      if (done) {
+        html += '<button class="button light" onclick="newWorkout()">Done</button>';
+        clearInterval(timer);
+      }
+      document.getElementById("workout").innerHTML = html;
+    }
+
+    function newWorkout() {
+      localStorage.removeItem("workout_id");
+      window.location = "history.html";
     }
 
     load();

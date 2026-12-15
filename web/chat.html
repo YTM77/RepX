@@ -1,46 +1,65 @@
 <!DOCTYPE html>
-<!-- chat.html: talk to the coach. It can show today's plan, swap exercises safely,
-     shorten the session, and sends pain to a doctor. -->
+<!-- chat.html: talk to the AI coach (Gemini). It knows your plan, readiness and workouts,
+     can swap exercises safely and shorten the session, and sends pain to a doctor. -->
 <html>
 <head>
   <meta charset="utf-8">
-  <title>RepX - Coach chat</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RepX - Coach</title>
   <link rel="stylesheet" href="style.css">
   <script src="app.js"></script>
 </head>
 <body>
-  <div class="top" id="top"></div>
-  <main>
-    <h1>Coach chat</h1>
-    <div class="card">
-      <div class="chat" id="messages"></div>
-      <div class="row" style="gap:10px">
-        <input id="text" placeholder="I only have 20 minutes today" style="flex:1;margin:0">
-        <button onclick="send()">Send</button>
-      </div>
-    </div>
-  </main>
+  <div class="app">
+    <div class="eyebrow" id="mode">AI coach</div>
+    <div class="title">Coach</div>
+    <div class="messages" id="messages"></div>
+  </div>
+  <div class="composer">
+    <div class="suggest" id="suggest"></div>
+    <div class="send"><input id="text" placeholder="Message your coach"><button onclick="send()" aria-label="Send" id="send_button"></button></div>
+  </div>
   <script>
-    menu("chat.html");
+    tabs("chat.html");
     const id = athleteId();
+    document.getElementById("send_button").innerHTML = icon("send");
+    document.getElementById("suggest").innerHTML = ["What's my workout today?", "How did I do this week?",
+      "I only have 20 minutes", "Swap Nordic curl"].map(q => '<button onclick="ask(this.textContent)">' + q + "</button>").join("");
 
     // Messages
-    function show(messages) {
+    function show(messages, typing) {
       const box = document.getElementById("messages");
-      box.innerHTML = messages.map(m => '<div class="bubble ' + m.sender + '">' + m.text + "</div>").join("");
-      box.scrollTop = box.scrollHeight;
+      box.innerHTML = messages.map(m => '<div class="bubble ' + m.sender + '">' + safe(m.text) + "</div>").join("") +
+        (typing ? '<div class="bubble coach typing">•••</div>' : "");
+      if (messages.length === 0 && !typing) {
+        box.innerHTML = '<div class="bubble coach">Hi! I\'m your RepX coach. Ask me about today\'s workout, your progress, ' +
+                        "or tell me how much time you have.</div>";
+      }
+      window.scrollTo(0, document.body.scrollHeight);
     }
 
+    let messages = [];
     async function load() {
-      show(await api("GET", "/api/athletes/" + id + "/chat"));
+      const status = await api("GET", "/api/status");
+      document.getElementById("mode").textContent = status.ai_coach ? "AI coach · Gemini" : "Coach · offline mode";
+      messages = await api("GET", "/api/athletes/" + id + "/chat");
+      show(messages);
+    }
+
+    function ask(text) {
+      document.getElementById("text").value = text;
+      send();
     }
 
     async function send() {
       const text = document.getElementById("text").value;
       if (!text.trim()) return;
       document.getElementById("text").value = "";
-      await api("POST", "/api/athletes/" + id + "/chat", { text: text });
-      load();
+      messages.push({ sender: "athlete", text: text });
+      show(messages, true);
+      const answer = await api("POST", "/api/athletes/" + id + "/chat", { text: text });
+      messages.push({ sender: "coach", text: answer.answer });
+      show(messages);
     }
 
     document.getElementById("text").addEventListener("keydown", e => { if (e.key === "Enter") send(); });
