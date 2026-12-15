@@ -1,13 +1,15 @@
 # database.py
 # Saves everything in one small SQLite file (repx_app.db). The tables follow our ER diagram:
-# athletes, exercises, plans, plan_items, workouts, sets, wearable_days and chat_messages.
-# Passwords are never saved, only a salted hash. The same tables can move to Supabase later.
+# athletes, exercises, plans, plan_items, workouts, sets, workout_logs, wearable_days and
+# chat_messages. workout_logs keeps one summary line for every workout, so we can show the
+# history and progress over time. Passwords are never saved, only a salted hash.
+# The same tables can move to Supabase later.
 
 import hashlib
 import json
 import os
 import sqlite3
-from datetime import date
+from datetime import date, datetime
 
 from planner import EXERCISES
 
@@ -42,14 +44,22 @@ def connect(file=DB_FILE):
         );
         CREATE TABLE IF NOT EXISTS workouts (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
-            athlete_id INTEGER, day TEXT, day_type TEXT, readiness INTEGER,
+            athlete_id INTEGER, day TEXT, day_type TEXT, readiness INTEGER, started TEXT,
             FOREIGN KEY (athlete_id) REFERENCES athletes(id)
         );
         CREATE TABLE IF NOT EXISTS sets (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             workout_id INTEGER, exercise TEXT, reps INTEGER, half_reps INTEGER,
-            hold_seconds REAL, form_score INTEGER, tip TEXT,
+            hold_seconds REAL, form_score INTEGER, tip TEXT, weight_kg REAL DEFAULT 0, overload TEXT DEFAULT '',
             FOREIGN KEY (workout_id) REFERENCES workouts(id)
+        );
+        CREATE TABLE IF NOT EXISTS workout_logs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            workout_id INTEGER UNIQUE, athlete_id INTEGER, day TEXT, day_type TEXT,
+            started TEXT, finished TEXT, minutes INTEGER, sets INTEGER, reps INTEGER,
+            hold_seconds REAL, average_form INTEGER, readiness INTEGER, overloads INTEGER,
+            FOREIGN KEY (workout_id) REFERENCES workouts(id),
+            FOREIGN KEY (athlete_id) REFERENCES athletes(id)
         );
         CREATE TABLE IF NOT EXISTS wearable_days (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -62,6 +72,13 @@ def connect(file=DB_FILE):
             FOREIGN KEY (athlete_id) REFERENCES athletes(id)
         );
     """)
+    for sql in ["ALTER TABLE workouts ADD COLUMN started TEXT",
+                "ALTER TABLE sets ADD COLUMN weight_kg REAL DEFAULT 0",
+                "ALTER TABLE sets ADD COLUMN overload TEXT DEFAULT ''"]:
+        try:
+            db.execute(sql)
+        except sqlite3.OperationalError:
+            pass
     for e in EXERCISES:
         db.execute("INSERT OR IGNORE INTO exercises (name, kind, group_name, equipment, avoid_injury) "
                    "VALUES (?, ?, ?, ?, ?)", (e[0], e[1], e[3], e[4], e[5]))
@@ -157,17 +174,61 @@ def get_plan(db, athlete_id):
 # Workouts and sets
 def start_workout(db, athlete_id, day_type, readiness=None, day=None):
     day = day or str(date.today())
-    cursor = db.execute("INSERT INTO workouts (athlete_id, day, day_type, readiness) VALUES (?, ?, ?, ?)",
-                        (athlete_id, day, day_type, readiness))
+    cursor = db.execute("INSERT INTO workouts (athlete_id, day, day_type, readiness, started) VALUES (?, ?, ?, ?, ?)",
+                        (athlete_id, day, day_type, readiness, now()))
     db.commit()
+    update_log(db, cursor.lastrowid)
     return cursor.lastrowid
 
 
-def save_set(db, workout_id, exercise, reps=0, half_reps=0, hold_seconds=0, form_score=None, tip=""):
-    db.execute("INSERT INTO sets (workout_id, exercise, reps, half_reps, hold_seconds, form_score, tip) "
-               "VALUES (?, ?, ?, ?, ?, ?, ?)",
-               (workout_id, exercise, reps, half_reps, hold_seconds, form_score, tip))
+def save_set(db, workout_id, exercise, reps=0, half_reps=0, hold_seconds=0, form_score=None, tip="",
+             weight_kg=0, overload=""):
+    db.execute("INSERT INTO sets (workout_id, exercise, reps, half_reps, hold_seconds, form_score, tip, "
+               "weight_kg, overload) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               (workout_id, exercise, reps, half_reps, hold_seconds, form_score, tip, weight_kg, overload))
     db.commit()
+    update_log(db, workout_id)
+
+
+# Workout logs
+def now():
+    return datetime.now().strftime("%Y-%m-%d %H:%M")
+
+
+def update_log(db, workout_id, finished=False):
+    workout = db.execute("SELECT * FROM workouts WHERE id = ?", (workout_id,)).fetchone()
+    sets = get_workout_sets(db, workout_id)
+    scores = [s["form_score"] for s in sets if s["form_score"] is not None]
+    old = db.execute("SELECT finished FROM workout_logs WHERE workout_id = ?", (workout_id,)).fetchone()
+    end = now() if finished else (old["finished"] if old else None)
+    minutes = None
+    if end and workout["started"]:
+        start = datetime.strptime(workout["started"], "%Y-%m-%d %H:%M")
+        minutes = max(1, round((datetime.strptime(end, "%Y-%m-%d %H:%M") - start).seconds / 60))
+    db.execute("INSERT OR REPLACE INTO workout_logs (workout_id, athlete_id, day, day_type, started, finished, "
+               "minutes, sets, reps, hold_seconds, average_form, readiness, overloads) "
+               "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               (workout_id, workout["athlete_id"], workout["day"], workout["day_type"], workout["started"], end,
+                minutes, len(sets), sum(s["reps"] for s in sets), round(sum(s["hold_seconds"] for s in sets), 1),
+                round(sum(scores) / len(scores)) if scores else None, workout["readiness"],
+                len([s for s in sets if s["overload"]])))
+    db.commit()
+
+
+def get_log(db, workout_id):
+    row = db.execute("SELECT * FROM workout_logs WHERE workout_id = ?", (workout_id,)).fetchone()
+    return dict(row) if row else None
+
+
+def get_history(db, athlete_id):
+    rows = db.execute("SELECT * FROM workout_logs WHERE athlete_id = ? AND sets > 0 ORDER BY workout_id DESC",
+                      (athlete_id,)).fetchall()
+    history = []
+    for row in rows:
+        log = dict(row)
+        log["exercises"] = get_workout_sets(db, log["workout_id"])
+        history.append(log)
+    return history
 
 
 def count_workouts(db, athlete_id):

@@ -26,7 +26,29 @@ def next_hold(seconds, hold_score):
     return seconds
 
 
+# Progressive overload: 12 good reps means the set is too easy
+OVERLOAD_REPS = 12
+WEIGHT_STEP = {"squat": 5, "shoulder_press": 2.5, "pull_up": 2.5, "push_up": 2.5}
+HARDER_VERSION = {"squat": "hold a dumbbell (goblet squat)", "push_up": "try decline push-ups (feet on a chair)",
+                  "pull_up": "lower slowly for 3 seconds", "shoulder_press": "use heavier dumbbells"}
+
+
+def kg(value):
+    return str(int(value)) if value == int(value) else str(value)
+
+
+def overload(exercise, reps, form_score, weight_kg=0):
+    if reps < OVERLOAD_REPS or (form_score is not None and form_score < 70):
+        return ""
+    if weight_kg:
+        step = WEIGHT_STEP.get(exercise, 2.5)
+        return "12 reps! Next set: add " + kg(step) + " kg (" + kg(weight_kg + step) + " kg)"
+    return "12 reps! Next set: " + HARDER_VERSION.get(exercise, "add a little weight")
+
+
 def next_target(exercise_set):
+    if exercise_set.get("overload"):
+        return "Next time: " + exercise_set["overload"].replace("12 reps! Next set: ", "")
     if exercise_set["hold_seconds"]:
         seconds = round(exercise_set["hold_seconds"])
         return "Next time: hold " + str(next_hold(seconds, exercise_set["form_score"] or 0)) + " s"
