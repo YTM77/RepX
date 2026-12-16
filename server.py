@@ -14,7 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from chatbot import reply
+from chatbot import check_gemini, reply
 from coach import next_target, overload
 from database import (DB_FILE, connect, count_workouts, create_account, get_athlete, get_history, get_log,
                       get_messages, get_plan, get_sets, get_workout_sets, login, save_message, save_plan, save_set,
@@ -235,7 +235,8 @@ def chat(athlete_id: int, message: Message):
 
 @app.get("/api/status")
 def status():
-    return {"ai_coach": bool(os.environ.get("GEMINI_API_KEY"))}
+    working, detail = check_gemini()
+    return {"ai_coach": working, "detail": detail}
 
 
 @app.get("/api/athletes/{athlete_id}/chat")

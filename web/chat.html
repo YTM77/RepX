@@ -13,6 +13,7 @@
   <div class="app">
     <div class="eyebrow" id="mode">AI coach</div>
     <div class="title">Coach</div>
+    <div class="card small" id="offline" style="display: none"></div>
     <div class="messages" id="messages"></div>
   </div>
   <div class="composer">
@@ -24,7 +25,7 @@
     const id = athleteId();
     document.getElementById("send_button").innerHTML = icon("send");
     document.getElementById("suggest").innerHTML = ["What's my workout today?", "How did I do this week?",
-      "I only have 20 minutes", "Swap Nordic curl"].map(q => '<button onclick="ask(this.textContent)">' + q + "</button>").join("");
+      "What should I eat before training?", "How can I jump higher?", "I only have 20 minutes"].map(q => '<button onclick="ask(this.textContent)">' + q + "</button>").join("");
 
     // Messages
     function show(messages, typing) {
@@ -32,8 +33,8 @@
       box.innerHTML = messages.map(m => '<div class="bubble ' + m.sender + '">' + safe(m.text) + "</div>").join("") +
         (typing ? '<div class="bubble coach typing">•••</div>' : "");
       if (messages.length === 0 && !typing) {
-        box.innerHTML = '<div class="bubble coach">Hi! I\'m your RepX coach. Ask me about today\'s workout, your progress, ' +
-                        "or tell me how much time you have.</div>";
+        box.innerHTML = '<div class="bubble coach">Hi! I\'m your RepX coach. Ask me anything about your training, ' +
+                        "recovery, food, sleep or your progress.</div>";
       }
       window.scrollTo(0, document.body.scrollHeight);
     }
@@ -42,6 +43,11 @@
     async function load() {
       const status = await api("GET", "/api/status");
       document.getElementById("mode").textContent = status.ai_coach ? "AI coach · Gemini" : "Coach · offline mode";
+      if (!status.ai_coach) {
+        const box = document.getElementById("offline");
+        box.style.display = "block";
+        box.textContent = "AI is off: " + status.detail;
+      }
       messages = await api("GET", "/api/athletes/" + id + "/chat");
       show(messages);
     }

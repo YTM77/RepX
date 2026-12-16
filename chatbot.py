@@ -3,6 +3,8 @@
 # (profile, today's plan, readiness, progress, last workouts). It can only change the plan
 # through the checked tools in coach.py, so changes are always safe.
 # Pain is always handled by our own safety rule first, never by the AI.
+# The athlete can ask anything about training, recovery, food, sleep, their sport or their data.
+# Questions with nothing to do with that get a polite "out of bounds" answer.
 # No key or no internet? We fall back to simple keyword rules, so the chat always works.
 # Setup: get a free key at aistudio.google.com, then in Anaconda Prompt:
 #   conda env config vars set GEMINI_API_KEY=your_key   (then conda activate repx again)
@@ -10,15 +12,20 @@
 import json
 import os
 import re
+import urllib.error
 import urllib.request
 
 from coach import use_tool
 from planner import EXERCISES
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.7-flash")
+MODELS = [os.environ.get("GEMINI_MODEL", ""), "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.7-flash",
+          "gemini-3.6-flash", "gemini-2.5-flash"]
+OUT_OF_BOUNDS = ("Sorry, that's out of bounds for me. I'm your RepX coach, so ask me about your training, "
+                 "your plan, recovery, food, sleep or your progress.")
+last_error = ""
 
-PAIN_WORDS = ["pain", "hurts", "hurt", "injury", "injured", "sore"]
+PAIN_WORDS = ["pain", "hurts", "hurt", "injured", "sore"]
 
 
 # Finding exercise names in a message
@@ -89,7 +96,8 @@ def keyword_reply(message, session, athlete):
             if e[0] == names[0]:
                 return names[0] + " trains " + ", ".join(e[2]) + ", which " + athlete["sport"] + " needs.", session
 
-    return "Try asking about today's plan, swapping an exercise, or saying how many minutes you have.", session
+    return ("My AI coach is offline right now (check the Gemini key and the internet). For now I can show today's "
+            "plan, swap an exercise, or shorten the session if you tell me how many minutes you have."), session
 
 
 # The AI coach (Gemini)
@@ -106,8 +114,17 @@ FUNCTIONS = [
 
 def coach_instructions(athlete, session, facts):
     return ("You are RepX, a friendly strength and conditioning coach inside a fitness app. "
-            "Answer in 1 to 4 short sentences, in simple words. Only use the facts below, never invent numbers. "
-            "Only change today's session with the tools. Never diagnose injuries; for pain, say stop and see a physio. "
+            "The athlete can ask you anything about training, exercises, technique, their sport, warm-ups, recovery, "
+            "sleep, food and drinks for training, motivation, injury prevention, their plan, their workouts and "
+            "progress, and how to use the app. Answer these freely and helpfully, in simple words, in plain text "
+            "with no markdown, usually 2 to 5 sentences. Greetings and small talk are fine: answer briefly and "
+            "bring it back to training. "
+            "If a question has nothing to do with training, health or the athlete's data (for example homework, "
+            "politics, coding, celebrities or movies), answer with exactly this sentence and nothing else: "
+            + OUT_OF_BOUNDS + " "
+            "For the athlete's own numbers, only use the facts below and never invent them. "
+            "Only change today's session with the tools. Never diagnose injuries or give medicine advice; "
+            "for pain, say stop that exercise and see a physio or doctor. "
             "Progressive overload rule: when the athlete does 12 good reps (form 70 or more), add weight next set "
             "(5 kg for squats, 2.5 kg for upper body) or pick a harder version for bodyweight moves.\n"
             "Athlete: " + json.dumps(athlete) + "\n"
@@ -116,10 +133,31 @@ def coach_instructions(athlete, session, facts):
 
 
 def call_gemini(body):
-    request = urllib.request.Request(GEMINI_URL.format(GEMINI_MODEL), data=json.dumps(body).encode(),
-                                     headers={"Content-Type": "application/json",
-                                              "x-goog-api-key": os.environ["GEMINI_API_KEY"]})
-    return json.loads(urllib.request.urlopen(request, timeout=30).read())
+    global last_error
+    for model in [m for m in MODELS if m]:
+        request = urllib.request.Request(GEMINI_URL.format(model), data=json.dumps(body).encode(),
+                                         headers={"Content-Type": "application/json",
+                                                  "x-goog-api-key": os.environ["GEMINI_API_KEY"]})
+        try:
+            answer = json.loads(urllib.request.urlopen(request, timeout=30).read())
+            MODELS.insert(0, MODELS.pop(MODELS.index(model)))
+            last_error = ""
+            return answer
+        except urllib.error.HTTPError as error:
+            last_error = model + ": " + str(error.code) + " " + error.read().decode()[:300]
+            if error.code != 404:
+                raise Exception(last_error)
+    raise Exception(last_error)
+
+
+def check_gemini():
+    if not os.environ.get("GEMINI_API_KEY"):
+        return False, "No GEMINI_API_KEY on this computer"
+    try:
+        call_gemini({"contents": [{"role": "user", "parts": [{"text": "Say OK"}]}]})
+        return True, "Gemini is working (" + MODELS[0] + ")"
+    except Exception as error:
+        return False, str(error)
 
 
 def ask_gemini(message, session, athlete, facts, history):
