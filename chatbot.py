@@ -19,8 +19,8 @@ from coach import use_tool
 from planner import EXERCISES
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent"
-MODELS = [os.environ.get("GEMINI_MODEL", ""), "gemini-flash-latest", "gemini-3.8-flash", "gemini-3.7-flash",
-          "gemini-3.6-flash", "gemini-2.5-flash"]
+MODELS = [os.environ.get("GEMINI_MODEL", ""), "gemini-flash-lite-latest", "gemini-flash-latest", "gemini-2.5-flash",
+          "gemini-3.7-flash"]
 OUT_OF_BOUNDS = ("Sorry, that's out of bounds for me. I'm your RepX coach, so ask me about your training, "
                  "your plan, recovery, food, sleep or your progress.")
 last_error = ""
@@ -139,14 +139,17 @@ def call_gemini(body):
                                          headers={"Content-Type": "application/json",
                                                   "x-goog-api-key": os.environ["GEMINI_API_KEY"]})
         try:
-            answer = json.loads(urllib.request.urlopen(request, timeout=30).read())
+            answer = json.loads(urllib.request.urlopen(request, timeout=20).read())
             MODELS.insert(0, MODELS.pop(MODELS.index(model)))
             last_error = ""
             return answer
         except urllib.error.HTTPError as error:
             last_error = model + ": " + str(error.code) + " " + error.read().decode()[:300]
-            if error.code != 404:
+            if error.code in [400, 401, 403]:
                 raise Exception(last_error)
+        except Exception as error:
+            last_error = model + ": " + str(error)
+        print("Gemini model did not answer, trying the next one:", last_error)
     raise Exception(last_error)
 
 

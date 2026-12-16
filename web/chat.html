@@ -63,8 +63,12 @@
       document.getElementById("text").value = "";
       messages.push({ sender: "athlete", text: text });
       show(messages, true);
-      const answer = await api("POST", "/api/athletes/" + id + "/chat", { text: text });
-      messages.push({ sender: "coach", text: answer.answer });
+      try {
+        const answer = await api("POST", "/api/athletes/" + id + "/chat", { text: text });
+        messages.push({ sender: "coach", text: answer.answer });
+      } catch (error) {
+        messages.push({ sender: "coach", text: "Sorry, I couldn't answer that. Try again in a moment." });
+      }
       show(messages);
     }
 
