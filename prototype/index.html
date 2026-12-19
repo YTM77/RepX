@@ -179,7 +179,6 @@ select{background:transparent;border:0;color:var(--muted);text-align:right;max-w
         </div>
         <div class="list">
           <div class="li"><div class="grow"><div class="t">Add mistakes</div><div class="s">Simulate partial reps, forward lean and drifting holds</div></div><label class="switch"><input type="checkbox" id="mistakes" aria-label="Add mistakes"><span></span></label></div>
-          <div class="li"><div class="grow"><div class="t">Voice coaching</div><div class="s">Spoken rep counts and corrections</div></div><label class="switch"><input type="checkbox" id="voice" checked aria-label="Voice coaching"><span></span></label></div>
         </div>
         <div class="card">
           <div class="row between"><span class="h3">Live AI readout</span><span class="tiny">updates every frame</span></div>
@@ -229,7 +228,6 @@ const store={ get(k,d){ try{const v=localStorage.getItem("repx:"+k); return v?JS
 const cssv=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 function toast(msg){ const t=el("div",{class:"toast",role:"status",text:msg}); $("#toastHost").replaceChildren(t); setTimeout(()=>{ if(t.isConnected) t.remove(); },2600); }
 function sheet(build){ const bg=el("div",{class:"sheetbg"}); const sh=el("div",{class:"sheet",role:"dialog","aria-modal":"true"}, el("div",{class:"grab"})); bg.append(sh); const close=()=>{ bg.remove(); if(sh._onclose) sh._onclose(); }; bg.addEventListener("click",e=>{ if(e.target===bg) close(); }); build(sh,close); $("#sheetHost").replaceChildren(bg); return close; }
-function speak(text){ if(!$("#voice").checked) return; try{ if(!("speechSynthesis" in window)) return; speechSynthesis.cancel(); const u=new SpeechSynthesisUtterance(text); u.rate=1.05; speechSynthesis.speak(u);}catch(e){} }
 function tickClock(){ const d=new Date(); $("#clock").textContent=`${d.getHours()%12||12}:${String(d.getMinutes()).padStart(2,"0")}`; } tickClock(); setInterval(tickClock,15000);
 
 /* ---------------- exercise library (the AI program builder draws from this) ---------------- */
@@ -379,12 +377,12 @@ function finishSet(){
   const ex=T.ex==="squat"?"Squat":"Wall sit";
   sessionLog.unshift({ex, when:new Date().toISOString(), reps:T.ex==="squat"?T.rep:null, partial:T.ex==="squat"?T.partial:null, hold:T.ex==="wall"?Math.round(T.hold):null, form:avg}); sessionLog=sessionLog.slice(0,20); save();
   if(T.ex==="wall" || T.set>=T.sets){
-    speak(T.ex==="wall"?"Hold complete. Great work.":"Workout complete. Saved to your history.");
+    
     setCue(T.ex==="wall"?"Hold complete · saved to history":"All sets complete · saved to history","good");
     $("#camOverlay").hidden=false; $("#camOverlay").innerHTML=`<b style="font-size:20px">${T.ex==="wall"?"Hold complete":"Workout complete"}</b><span>Average form score <b>${avg}</b>${T.ex==="squat"?` · ${T.partial} partial reps`:""}</span><span style="opacity:.8">Saved to Progress</span>`;
     $("#startBtn").textContent="Start again"; T.detectedAt=0; T.set=1; T.rep=0; T.partial=0; T.scores=[]; T.hold=0; T.holdErrs=[]; T.t=0; renderProgress(); drawDots(); return;
   }
-  speak(`Set complete. Rest 60 seconds.`); setCue(`Set ${T.set} complete · rest 60 s`,"good");
+   setCue(`Set ${T.set} complete · rest 60 s`,"good");
   T.rest=60; const ov=$("#camOverlay"); ov.hidden=false;
   const tick=()=>{ if(T.rest<=0){ ov.hidden=true; T.set++; T.rep=0; T.partial=0; T.st="top"; T.t=0; updateHud(); drawDots(); setCue("Next set: start when ready",""); $("#startBtn").textContent="Start set "+T.set; return; }
     ov.innerHTML=`<span style="opacity:.85">Rest</span><div class="big">${T.rest}</div><span style="opacity:.85">Set ${T.set+1} of ${T.sets} next</span>`; const sk=el("button",{class:"btn small",text:"Skip rest",onclick:()=>{clearTimeout(T.restTimer); T.rest=0; tick();}}); ov.append(sk); T.rest--; T.restTimer=setTimeout(tick,1000); };
@@ -401,8 +399,8 @@ function stepSquat(dt){
   if(T.st==="top" && knee<150) T.st="down";
   if(T.st==="down" && knee>155 && ph>0.6){
     if(T.minK<=100){ T.rep++; const leanBad=T.maxLean>45; const sc=Math.round(clamp(97-(leanBad?24:0)-Math.random()*6,40,100)); T.scores.push(sc);
-      if(leanBad){ setCue(`Rep ${T.rep} · keep your chest up`,"bad"); speak(`Rep ${T.rep}. Chest up.`); } else { setCue(`Rep ${T.rep} · good rep`,"good"); speak(T.rep===T.target?`Rep ${T.rep}.`:`Rep ${T.rep}`); }
-    } else { T.partial++; T.scores.push(55); T.legRedUntil=T.t+0.9; setCue("Go lower · that rep didn’t count","bad"); speak("Go lower"); }
+      if(leanBad){ setCue(`Rep ${T.rep} · keep your chest up`,"bad");  } else { setCue(`Rep ${T.rep} · good rep`,"good");  }
+    } else { T.partial++; T.scores.push(55); T.legRedUntil=T.t+0.9; setCue("Go lower · that rep didn’t count","bad");  }
     T.st="top"; T.minK=180; T.maxLean=0;
   }
   if(ph>=1){ T.repPlan=null; if(T.rep>=T.target){ finishSet(); } }
@@ -414,8 +412,8 @@ function stepWall(dt){
   if(m && T.t>10 && T.t<20) knee+=clamp((T.t-10)*2.6,0,22);
   const inBand=Math.abs(knee-90)<=10;
   if(inBand){ T.hold+=dt; T.holdErrs.push(Math.abs(knee-90)); if(T.holdErrs.length>2000) T.holdErrs.shift(); if(T.holdOut){ T.holdOut=false; setCue("Back in position · timer running","good"); } }
-  else if(!T.holdOut){ T.holdOut=true; setCue("Get lower · timer paused","bad"); speak("Get lower"); }
-  if(!T.holdOut && Math.floor(T.hold)===T.holdGoal-5 && !T.said5){ T.said5=true; speak("Five seconds left"); }
+  else if(!T.holdOut){ T.holdOut=true; setCue("Get lower · timer paused","bad");  }
+  if(!T.holdOut && Math.floor(T.hold)===T.holdGoal-5 && !T.said5){ T.said5=true;  }
   const acc=T.holdErrs.length?1-T.holdErrs.reduce((a,b)=>a+b,0)/T.holdErrs.length/10:1; T.scores=[Math.round(clamp(acc*100,0,100))];
   if(T.hold>=T.holdGoal){ T.said5=false; finishSet(); }
   $("#rKnee").textContent=Math.round(knee)+"°"; $("#rLean").textContent="2°";
@@ -426,7 +424,7 @@ function loop(){
   const now=performance.now(); const dt=Math.min(0.05,(now-T.last)/1000); T.last=now;
   let pose;
   if(T.running && T.detecting){ T.detectT+=dt; pose=T.ex==="squat"?{knee:172-20*Math.max(0,Math.sin(T.detectT*2.4)),lean:6,arms:.2}:{knee:170-80*clamp(T.detectT/1.4,0,1),lean:2,arms:0,wall:true};
-    if(T.detectT>1.8){ T.detecting=false; T.detectedAt=now; $("#aiChip").textContent=T.ex==="squat"?"AI: SQUAT · 98%":"AI: WALL SIT · 96%"; setCue(T.ex==="squat"?"Squat detected · counting reps":"Wall sit detected · hold 90°","good"); speak(T.ex==="squat"?"Squat detected":"Wall sit detected. Hold at ninety degrees."); T.t=0; } }
+    if(T.detectT>1.8){ T.detecting=false; T.detectedAt=now; $("#aiChip").textContent=T.ex==="squat"?"AI: SQUAT · 98%":"AI: WALL SIT · 96%"; setCue(T.ex==="squat"?"Squat detected · counting reps":"Wall sit detected · hold 90°","good");  T.t=0; } }
   else if(T.running){ T.t+=dt; pose=T.ex==="squat"?stepSquat(dt):stepWall(dt); updateHud(); }
   else pose=T.ex==="squat"?{knee:172,lean:4,arms:0}:{knee:T.detectedAt?92:170,lean:2,arms:0,wall:!!T.detectedAt};
   drawSkeleton($("#camCanvas"),pose,{yaw:22,cam:true});
