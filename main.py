@@ -2,11 +2,13 @@
 # RepX live camera coach: webcam or video -> MediaPipe body points -> joint angles -> the
 # classifier names the exercise -> reps, holds and form tips on screen.
 # Started from the web app with --workout, it sends every finished set to the server.
-# At 12 good reps it shows (and says) the progressive overload tip: add weight next set.
+# The coach talks: it counts reps out loud, says the form tip on a bad rep, and at 12 good reps
+# says the progressive overload tip (add weight next set).
 # Use --demo for a fake athlete, no camera.
 
 import argparse
 import json
+import queue
 import threading
 import time
 import urllib.request
@@ -46,18 +48,36 @@ def points_from_mediapipe(landmarks, width, height):
 
 
 # Voice
-def speak(text):
+voice_queue = queue.Queue()
+
+
+def voice_worker():
+    engine = None
+    try:
+        import comtypes
+        comtypes.CoInitialize()
+    except Exception:
+        pass
     try:
         import pyttsx3
-    except ImportError:
-        print("Coach says:", text)
-        return
-
-    def talk():
         engine = pyttsx3.init()
-        engine.say(text)
-        engine.runAndWait()
-    threading.Thread(target=talk, daemon=True).start()
+        engine.setProperty("rate", 175)
+    except Exception as error:
+        print("Voice is off (pip install pyttsx3):", error)
+    while True:
+        text = voice_queue.get()
+        print("Coach says:", text)
+        if engine:
+            engine.say(text)
+            engine.runAndWait()
+
+
+def speak(text):
+    if voice_queue.qsize() < 2:
+        voice_queue.put(text)
+
+
+threading.Thread(target=voice_worker, daemon=True).start()
 
 
 # Coach (joins everything)
@@ -119,6 +139,7 @@ class Coach:
             s = HOLD_SETTINGS[exercise]
             self.timer = HoldTimer(s["target"], s["tolerance"])
         self.message = "Detected: " + exercise.replace("_", " ")
+        speak(exercise.replace("_", " ") + ". Let's go")
 
     def update(self, points):
         angles = self.smoother.smooth(get_angles(points))
@@ -143,6 +164,10 @@ class Coach:
                 if result == "half":
                     tip = "Half rep - " + tip
                 self.message = tip + " (form " + str(score) + ")"
+                if problems or result == "half":
+                    speak(tip)
+                else:
+                    speak(str(self.counter.reps))
                 average = round(sum(self.scores) / len(self.scores))
                 tip = overload(self.exercise, self.counter.reps, average, self.set_weight())
                 if tip and not self.banner:
@@ -152,7 +177,10 @@ class Coach:
             running = self.timer.update(angles[HOLD_SETTINGS[self.exercise]["angle"]])
             self.frames += 1
             if self.frames % 30 == 0:
+                old_tip = self.hold_tip
                 score, self.hold_tip, problems = self.checker.finish_rep()
+                if self.hold_tip != old_tip and self.hold_tip != "Good rep!":
+                    speak(self.hold_tip)
             self.bad_rep = not running or self.hold_tip != "Good rep!"
             if not running:
                 self.message = "Get back into position"
